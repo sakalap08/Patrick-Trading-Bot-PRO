@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Patrick Trading Bot PRO</title>
+<style>
+:root{font-family:Arial,sans-serif;color:#edf2f7;background:#0b1220}
+*{box-sizing:border-box}body{margin:0;padding:20px;max-width:900px;margin:auto}
+header{padding:20px 0}h1{margin:0 0 8px;font-size:27px}p{color:#aebbd0;line-height:1.5}
+.card{background:#141f32;border:1px solid #293851;border-radius:15px;padding:18px;margin:14px 0}
+button{border:0;border-radius:10px;padding:13px 17px;font-weight:700;background:#20c997;color:#06251d;font-size:15px}
+button.secondary{background:#33445f;color:#fff}button:disabled{opacity:.5}
+.status{padding:10px;border-radius:9px;background:#202d43;color:#d7e3f5;word-break:break-word}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.metric{background:#0d1728;padding:15px;border-radius:10px}.metric small{display:block;color:#9eacc2;margin-bottom:8px}.metric strong{font-size:22px}
+input{width:100%;padding:12px;border-radius:8px;border:1px solid #42536e;background:#0d1728;color:white}
+pre{white-space:pre-wrap;word-break:break-word;color:#d6e2f2;font-size:12px}
+.note{font-size:13px;color:#ffdc8a}
+</style>
+</head>
+<body>
+<header><h1>Patrick Trading Bot PRO</h1><p>Real Deriv OAuth connection · Demo account first</p></header>
+<section class="card">
+<h2>Deriv connection</h2>
+<p>Sign in through Deriv. Your password is entered only on Deriv's website.</p>
+<button id="connect">Connect Deriv Demo</button>
+<button id="disconnect" class="secondary" hidden>Disconnect</button>
+<div id="status" class="status" style="margin-top:14px">Not connected</div>
+</section>
+<section class="card">
+<h2>Account overview</h2>
+<div class="grid">
+<div class="metric"><small>Account</small><strong id="account">—</strong></div>
+<div class="metric"><small>Balance</small><strong id="balance">—</strong></div>
+<div class="metric"><small>Currency</small><strong id="currency">—</strong></div>
+</div>
+<p class="note">This build connects and reads account information. It does not place trades automatically yet.</p>
+</section>
+<section class="card">
+<h2>Authorised accounts</h2><pre id="accounts">Connect your Deriv account to load demo account details.</pre>
+</section>
+<script>
+const CLIENT_ID = "35jCtEuMpk2A6zSfuny8l";
+const REDIRECT_URI = window.location.origin;
+const $ = id => document.getElementById(id);
+let accessToken = null;
+
+function b64url(bytes){
+  let s = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  return s.replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function randomString(n=64){
+  const a = new Uint8Array(n); crypto.getRandomValues(a);
+  return Array.from(a,b=>("0"+b.toString(16)).slice(-2)).join("");
+}
+async function sha256(s){ return crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)); }
+
+async function connect(){
+  const verifier = randomString(48), state = randomString(24);
+  sessionStorage.setItem("deriv_pkce_verifier",verifier);
+  sessionStorage.setItem("deriv_oauth_state",state);
+  const challenge = b64url(await sha256(verifier));
+  const params = new URLSearchParams({
+    response_type:"code", client_id:CLIENT_ID, redirect_uri:REDIRECT_URI,
+    scope:"trade account_manage", state, code_challenge:challenge,
+    code_challenge_method:"S256"
+  });
+  location.href = "https://auth.deriv.com/oauth2/auth?" + params.toString();
+}
+async function handleCallback(){
+  const u = new URL(location.href);
+  const code = u.searchParams.get("code");
+  const returnedState = u.searchParams.get("state");
+  if(u.searchParams.get("error")){
+    $("status").textContent = "Deriv login was not completed: " + u.searchParams.get("error");
+    history.replaceState({},document.title,REDIRECT_URI); return;
+  }
+  if(!code) return;
+  const expectedState = sessionStorage.getItem("deriv_oauth_state");
+  const verifier = sessionStorage.getItem("deriv_pkce_verifier");
+  if(!expectedState || returnedState !== expectedState || !verifier){
+    $("status").textContent = "Login security check failed. Please connect again.";
+    history.replaceState({},document.title,REDIRECT_URI); return;
+  }
+  $("status").textContent = "Authorising with Deriv…";
+  try{
+    const r = await fetch("/.netlify/functions/exchange-token",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({code,code_verifier:verifier,redirect_uri:REDIRECT_URI})
+    });
+    const data = await r.json();
+    if(!r.ok || !data.access_token) throw new Error(data.error_description || data.error || "Token exchange failed");
+    accessToken = data.access_token;
+    sessionStorage.removeItem("deriv_pkce_verifier");
+    sessionStorage.removeItem("deriv_oauth_state");
+    history.replaceState({},document.title,REDIRECT_URI);
+    await loadAccounts();
+  }catch(e){
+    $("status").textContent = "Connection error: " + e.message;
+    history.replaceState({},document.title,REDIRECT_URI);
+  }
+}
+async function loadAccounts(){
+  $("status").textContent = "Connected to Deriv. Loading account information…";
+  try{
+    const r = await fetch("https://api.derivws.com/trading/v1/options/accounts",{
+      headers:{Authorization:"Bearer "+accessToken}
+    });
+    const data = await r.json();
+    if(!r.ok) throw new Error(data.message || "Could not load accounts");
+    const list = data.accounts || data.data || [];
+    const demo = Array.isArray(list) ? list.filter(x =>
+      String(x.account_type || x.type || "").toLowerCase().includes("demo") ||
+      String(x.account_category || "").toLowerCase().includes("demo")) : [];
+    const chosen = demo[0] || (Array.isArray(list) ? list[0] : null);
+    if(chosen){
+      $("account").textContent = chosen.account_id || chosen.loginid || chosen.id || "Connected";
+      $("balance").textContent = chosen.balance != null ? Number(chosen.balance).toFixed(2) : "Available";
+      $("currency").textContent = chosen.currency || "—";
+    }
+    $("status").textContent = "Deriv authorised. " + (demo.length ? "Demo account found." : "Account list received; verify the demo account below.");
+    $("accounts").textContent = JSON.stringify(data,null,2);
+    $("disconnect").hidden = false;
+  }catch(e){ $("status").textContent = "Signed in, but account lookup failed: "+e.message; }
+}
+function disconnect(){
+  accessToken=null; $("account").textContent="—"; $("balance").textContent="—";
+  $("currency").textContent="—"; $("accounts").textContent="Disconnected.";
+  $("status").textContent="Disconnected. Sign in again to reconnect.";
+  $("disconnect").hidden=true;
+}
+$("connect").addEventListener("click",connect);
+$("disconnect").addEventListener("click",disconnect);
+handleCallback();
+</script>
+</body></html>
