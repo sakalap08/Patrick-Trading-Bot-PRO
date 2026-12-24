@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Patrick Trading Bot PRO</title>
+<style>
+  body{font-family:Arial;background:#0f172a;color:#fff;padding:16px;max-width:480px;margin:auto}
+  .card{background:#1e293b;padding:16px;border-radius:12px;margin-bottom:14px}
+  h1{font-size:20px;text-align:center} h2{font-size:16px;margin:0 0 10px}
+  label{font-size:13px;color:#cbd5e1} input,select{width:100%;padding:10px;margin:6px 0 12px;border-radius:8px;border:none;background:#0f172a;color:#fff}
+  button{width:100%;padding:12px;border:none;border-radius:10px;font-weight:bold;cursor:pointer;margin-top:8px}
+  .btn-demo{background:#22c55e}.btn-real{background:#ef4444}.btn-start{background:#3b82f6}.btn-stop{background:#f59e0b;color:#000}
+  .row{display:flex;gap:10px}.row>div{flex:1}
+  .warn{background:#fef3c7;color:#92400e;padding:12px;border-radius:10px;font-size:13px}
+  .danger{background:#fee2e2;color:#991b1b;padding:12px;border-radius:10px;font-size:13px;display:none}
+  table{width:100%;font-size:12px;border-collapse:collapse} th,td{padding:6px;border-bottom:1px solid #334155;text-align:left}
+  .green{color:#4ade80}.red{color:#f87171}
+</style>
+</head>
+<body>
+
+<h1>Patrick Trading Bot PRO</h1>
+<p style="text-align:center;font-size:13px;color:#94a3b8">Digits are random. No bot can predict them. Trade at your own risk.</p>
+
+<!-- ACCOUNT MODE -->
+<div class="card">
+  <h2>1. Account Mode</h2>
+  <div class="row">
+    <button class="btn-demo" onclick="setMode('demo')">DEMO</button>
+    <button class="btn-real" onclick="setMode('real')">REAL</button>
+  </div>
+  <p id="modeText">Current Mode: <b>DEMO</b> - Safe for testing</p>
+  <div id="realWarn" class="danger">
+    <b>WARNING: REAL MONEY</b><br>
+    You can lose your full balance. Martingale increases stake after losses.
+    Max Loss will stop the bot, but cannot guarantee you won't lose.
+    <button onclick="confirmReal()">I UNDERSTAND, CONTINUE WITH REAL</button>
+  </div>
+  <label>Deriv API Token (Demo or Real - keep private)</label>
+  <input id="token" type="password" placeholder="Paste your Deriv API Token here">
+  <label>App ID</label>
+  <input id="appId" value="1089">
+  <button class="btn-start" onclick="connectDeriv()">Connect to Deriv</button>
+  <p id="connStatus">Not connected</p>
+</div>
+
+<!-- ACCOUNT OVERVIEW -->
+<div class="card">
+  <h2>2. Account Overview</h2>
+  <div class="row"><div>Account: <b id="accId">-</b></div><div>Balance: <b id="balance">-</b></div></div>
+  <div class="row"><div>Currency: <b id="currency">-</b></div><div>Today P/L: <b id="todayPL">$0.00</b></div></div>
+  <div class="row"><div>Wins: <b id="wins">0</b></div><div>Losses: <b id="losses">0</b></div></div>
+</div>
+
+<!-- BOT SETTINGS -->
+<div class="card">
+  <h2>3. Bot Settings</h2>
+  <div class="row">
+    <div><label>Contract Type</label><select id="contractType"><option>Over</option><option>Under</option></select></div>
+    <div><label>Digit (0-9)</label><input id="digit" type="number" min="0" max="9" value="5"></div>
+  </div>
+  <div class="row">
+    <div><label>Index</label><select id="symbol"><option value="R_10">Volatility 10</option><option value="R_25">Volatility 25</option><option value="R_50">Volatility 50</option><option value="R_100">Volatility 100</option></select></div>
+    <div><label>Stake ($)</label><input id="stake" type="number" value="1"></div>
+  </div>
+  <div class="row">
+    <div><label>Martingale</label><select id="martingale"><option value="off">OFF</option><option value="on" selected>ON</option></select></div>
+    <div><label>Multiplier</label><input id="multiplier" type="number" step="0.1" value="1.2"></div>
+  </div>
+  <div class="row">
+    <div><label>Martingale Level (max)</label><input id="martLevel" type="number" value="3"></div>
+    <div><label>Risk Level</label><select id="risk"><option>Low</option><option selected>Medium</option><option>High</option></select></div>
+  </div>
+  <div class="row">
+    <div><label>Profit Target ($)</label><input id="profitTarget" type="number" value="50"></div>
+    <div><label>Maximum Loss ($)</label><input id="maxLoss" type="number" value="25"></div>
+  </div>
+  <button class="btn-start" onclick="startBot()">START BOT</button>
+  <button class="btn-stop" onclick="stopBot('Stopped by user')">STOP BOT</button>
+  <p>Status: <b id="botStatus">Stopped</b></p>
+</div>
+
+<!-- HISTORY -->
+<div class="card">
+  <h2>4. Trade History</h2>
+  <table><thead><tr><th>Time</th><th>Contract</th><th>Stake</th><th>P/L</th></tr></thead><tbody id="history"></tbody></table>
+</div>
+
+<div class="warn">This app is for education. Past results do not guarantee future results. Never trade money you cannot afford to lose.</div>
+
+<script>
+let ws, mode='demo', realConfirmed=false, botRunning=false, currentStake=1, martStep=0, todayPL=0, wins=0, losses=0;
+
+function setMode(m){
+  if(m==='real'){
+    document.getElementById('realWarn').style.display='block';
+    return;
+  }
+  mode='demo'; realConfirmed=false;
+  document.getElementById('realWarn').style.display='none';
+  document.getElementById('modeText').innerHTML='Current Mode: <b>DEMO</b> - Safe for testing';
+}
+function confirmReal(){
+  if(confirm('LAST WARNING: You are switching to REAL money. You can lose all your balance. Continue?')){
+    mode='real'; realConfirmed=true;
+    document.getElementById('realWarn').style.display='none';
+    document.getElementById('modeText').innerHTML='Current Mode: <b style="color:#f87171">REAL - REAL MONEY AT RISK</b>';
+  }
+}
+function connectDeriv(){
+  const token=document.getElementById('token').value.trim();
+  const appId=document.getElementById('appId').value.trim();
+  if(!token){alert('Paste your API Token first');return;}
+  ws=new WebSocket('wss://ws.derivws.com/websockets/v3?app_id='+appId);
+  ws.onopen=()=>{ ws.send(JSON.stringify({authorize:token})); document.getElementById('connStatus').innerText='Connecting...'; };
+  ws.onmessage=(msg)=>{
+    const d=JSON.parse(msg.data);
+    if(d.msg_type==='authorize'){
+      if(d.error){alert('Auth failed: '+d.error.message);return;}
+      const loginid=d.authorize.loginid;
+      const isDemo=loginid.startsWith('VRTC') || loginid.startsWith('VRT');
+      const isReal=loginid.startsWith('CR');
+      // SAFETY CHECK: Block Real if mode is Demo, and block Demo if mode is Real
+      if(mode==='demo' && !isDemo){alert('BLOCKED: You are in DEMO mode but this token is REAL. Switch to REAL mode to use it.');return;}
+      if(mode==='real' && !isReal){alert('BLOCKED: You are in REAL mode but this token is DEMO. Switch to DEMO mode.');return;}
+      if(mode==='real' && !realConfirmed){alert('Confirm Real risk warning first');return;}
+      document.getElementById('accId').innerText=loginid;
+      document.getElementById('balance').innerText=d.authorize.balance;
+      document.getElementById('currency').innerText=d.authorize.currency;
+      document.getElementById('connStatus').innerText='Connected - '+loginid+' ('+mode.toUpperCase()+')';
+    }
+    if(d.msg_type==='buy' && d.buy){
+      // Trade placed, wait for result via proposal_open_contract in real implementation
+      // For this starter version, we use sell/contract update below
+    }
+    if(d.msg_type==='proposal_open_contract'){
+      const c=d.proposal_open_contract;
+      if(c && c.is_sold){
+        const profit=parseFloat(c.profit);
+        onTradeResult(profit);
+      }
+    }
+  };
+}
+function startBot(){
+  if(!ws){alert('Connect to Deriv first');return;}
+  if(mode==='real' && !realConfirmed){alert('Confirm Real warning first');return;}
+  botRunning=true; currentStake=parseFloat(document.getElementById('stake').value); martStep=0;
+  document.getElementById('botStatus').innerText='Running - '+mode.toUpperCase();
+  placeTrade();
+}
+function stopBot(reason){
+  botRunning=false;
+  document.getElementById('botStatus').innerText='Stopped - '+reason;
+}
+function placeTrade(){
+  if(!botRunning) return;
+  const profitTarget=parseFloat(document.getElementById('profitTarget').value);
+  const maxLoss=parseFloat(document.getElementById('maxLoss').value);
+  if(todayPL>=profitTarget){stopBot('Profit Target Hit');return;}
+  if(todayPL<=-maxLoss){stopBot('Max Loss Hit');return;}
+  const symbol=document.getElementById('symbol').value;
+  const contractType=document.getElementById('contractType').value;
+  const digit=document.getElementById('digit').value;
+  // Deriv Digit Over/Under: DIGITOVER / DIGITUNDER, duration 5 ticks
+  const contract_type = contractType==='Over' ? 'DIGITOVER' : 'DIGITUNDER';
+  const proposal={proposal:1, amount:currentStake, basis:'stake', contract_type:contract_type, currency:'USD', duration:5, duration_unit:'t', symbol:symbol, barrier:digit};
+  ws.send(JSON.stringify(proposal));
+  // In full version, wait for proposal -> buy -> subscribe to contract
+  // Simplified: this starter logs the intent, you add buy step in Netlify
+  document.getElementById('botStatus').innerText='Placing trade $'+currentStake+' '+contractType+' '+digit+'...';
+}
+function onTradeResult(profit){
+  todayPL+=profit;
+  if(profit>0){wins++; martStep=0; currentStake=parseFloat(document.getElementById('stake').value);}
+  else{
+    losses++;
+    if(document.getElementById('martingale').value==='on' && martStep < parseInt(document.getElementById('martLevel').value)){
+      martStep++; currentStake = currentStake * parseFloat(document.getElementById('multiplier').value);
+    } else { martStep=0; currentStake=parseFloat(document.getElementById('stake').value); }
+  }
+  document.getElementById('todayPL').innerText='$'+todayPL.toFixed(2);
+  document.getElementById('wins').innerText=wins;
+  document.getElementById('losses').innerText=losses;
+  const row=`<tr><td>${new Date().toLocaleTimeString()}</td><td>${document.getElementById('contractType').value} ${document.getElementById('digit').value}</td><td>$${currentStake.toFixed(2)}</td><td class="${profit>=0?'green':'red'}">$${profit.toFixed(2)}</td></tr>`;
+  document.getElementById('history').innerHTML=row+document.getElementById('history').innerHTML;
+  if(botRunning) setTimeout(placeTrade, 1000);
+}
+</script>
+</body>
+</html>
