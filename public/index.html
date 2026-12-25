@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Patrick Trading Bot PRO</title>
+<style>
+*{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#0b1220;color:#edf2f7;max-width:440px;margin:auto;padding:14px}
+h1{font-size:22px;margin:6px 0}.card{background:#141f32;border-radius:14px;padding:14px;margin:12px 0}
+label{display:block;font-size:14px;color:#aebbd0;margin:10px 0 5px}
+button,select,input{width:100%;font-size:17px;min-height:48px;border-radius:10px;border:1px solid #42536e;background:#0d1728;color:#fff;padding:10px}
+button{font-weight:700;border:0;background:#33445f}button:disabled{opacity:.4}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#rise.on{background:#20c997;color:#06251d}#fall.on{background:#e05260}
+#buy{background:#f5b83d;color:#2b1d00;font-size:20px;margin-top:16px}
+#result{font-size:34px;font-weight:700;text-align:center;margin:8px 0}.win{color:#20c997}.loss{color:#ff6b78}
+table{width:100%;font-size:13px;border-collapse:collapse}td{padding:5px 2px;border-top:1px solid #293851}.center{text-align:center;color:#aebbd0;margin:6px 0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tiles button{font-size:14px;background:#0d1728;border:2px solid #293851}
+.tiles button.on,#risk button.on{background:#0f766e;border-color:#5eead4;color:#fff}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#target{border:2px solid #20c997}#limit{border:2px solid #e05260}
+#auto{background:#0f9f8f;font-size:21px;min-height:58px}#auto.stop{background:#d9364c}
+.boxes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;font-size:12px}.boxes div{background:#0d1728;border-radius:9px;padding:9px 2px}.boxes b{display:block;font-size:17px;margin-top:4px}
+.bar{height:6px;background:#293851;border-radius:4px;margin:10px 0}.bar i{display:block;height:100%;width:0;background:#20c997;border-radius:4px}
+</style></head><body>
+<h1>Patrick Trading Bot PRO <small style="color:#f5b83d">DEMO</small></h1>
+<div class="card">
+<button id="connect">Connect Deriv Demo</button>
+<div class="center" id="status">Not connected</div>
+<div class="center">Balance: <b id="balance">—</b></div>
+</div>
+<div class="card">
+<label for="symbol">1. Market</label>
+<select id="symbol"><option value="R_75" selected>Volatility 75</option><option value="1HZ75V">Volatility 75 (1s)</option><option value="R_10">Volatility 10</option><option value="R_25">Volatility 25</option><option value="R_50">Volatility 50</option><option value="R_100">Volatility 100</option></select>
+<label for="rotate">Auto markets</label><select id="rotate"><option value="one">Selected market only</option><option value="all">Rotate all volatility markets</option></select>
+<div class="center">Price: <b id="price">—</b></div>
+<label>Contract type</label>
+<div class="tiles"><button type="button" data-type="rf" class="on">Rise / Fall</button><button type="button" data-type="md">Digit Match</button><button type="button" data-type="u3">Under 3</button><button type="button" data-type="eo">Even / Odd</button><button type="button" data-type="ou">Over / Under</button><button type="button" data-type="o6">Over 6</button></div>
+<select id="type" hidden><option value="rf">Rise / Fall</option><option value="eo">Even / Odd</option><option value="ou">Over 4 / Under 5</option><option value="o6">Over 6</option><option value="u3">Under 3</option><option value="md">Digit Match</option></select>
+<div id="digitBox" hidden><label for="digit">Digit to match (0–9)</label><input id="digit" type="number" inputmode="numeric" min="0" max="9" value="5"></div>
+<label>2. Direction</label>
+<div class="two"><button id="rise" class="on">RISE ▲</button><button id="fall">FALL ▼</button></div>
+<label>Risk level (sets the stake)</label>
+<div class="three" id="risk"><button type="button" data-stake="0.35" class="on">LOW</button><button type="button" data-stake="1">MEDIUM</button><button type="button" data-stake="2">HIGH</button></div>
+<label for="stake">3. Stake (USD)</label>
+<input id="stake" type="number" inputmode="decimal" min="0.35" step="0.01" value="0.35">
+<label for="duration">4. Duration</label>
+<div class="two"><input id="duration" type="number" inputmode="numeric" min="1" step="1" value="5"><select id="unit" aria-label="Duration unit"><option value="t">Ticks</option><option value="m">Minutes</option></select></div>
+<button id="buy" disabled>5. BUY</button>
+<div class="two"><div><label for="target">Profit target (USD)</label><input id="target" type="number" inputmode="decimal" min="0.01" step="0.01" value="5"></div><div><label for="limit">Maximum loss (USD)</label><input id="limit" type="number" inputmode="decimal" min="0.35" step="0.01" value="5"></div></div>
+<label for="max">Maximum auto trades</label><input id="max" type="number" inputmode="numeric" min="1" step="1" value="20">
+<label for="mg">Martingale after a loss</label><select id="mg"><option value="1">OFF</option><option value="1.2">x1.2, up to 3 steps</option><option value="2">x2, up to 3 steps (very risky)</option></select>
+<button id="auto" disabled style="margin-top:10px">▶ START BOT</button>
+</div>
+<div class="card">
+<div class="center">6. Live result</div>
+<div id="result">—</div>
+<div class="center" id="note">No trade yet</div>
+</div>
+<div class="card">
+<div class="center">TRADE HISTORY</div>
+<div class="boxes"><div>Trades<b id="sTrades">0</b></div><div>Wins<b id="sWins" class="win">0</b></div><div>Losses<b id="sLosses" class="loss">0</b></div><div>P/L<b id="sPnl">0.00</b></div></div>
+<div class="bar"><i id="rate"></i></div><div class="center" id="stats">Win rate —</div>
+<table><tbody id="history"></tbody></table>
+</div>
+<script>
+const CLIENT_ID="35jCtEuMpk2A6zSfuny8l", REDIRECT_URI=location.origin, API="https://api.derivws.com/trading/v1/options/accounts", $=id=>document.getElementById(id);
+let token=null, account=null, ws=null, direction="CALL", tickSub=null, busy=false, contractId=null, pingTimer=null, auto=false, total=0, count=0, step=0, trades=0, wins=0, pnl=0, last=null;
+
+const status=s=>$("status").textContent=s, note=s=>$("note").textContent=s;
+const send=o=>ws.send(JSON.stringify(o));
+const ready=()=>ws&&ws.readyState===1;
+const refreshBuy=()=>{$("buy").disabled=!ready()||busy||!!contractId||auto;$("auto").disabled=!auto&&(!ready()||busy||!!contractId)};
+function stopAuto(why){auto=false;$("auto").textContent="▶ START BOT";$("auto").className="";if(why)note(why+" Auto total: "+total.toFixed(2)+" USD, "+count+" trades");refreshBuy()}
+const PAIRS={rf:[["CALL","RISE ▲"],["PUT","FALL ▼"]],eo:[["DIGITEVEN","EVEN"],["DIGITODD","ODD"]],ou:[["DIGITOVER","OVER 4",4],["DIGITUNDER","UNDER 5",5]],o6:[["DIGITOVER","OVER 6",6]],u3:[["DIGITUNDER","UNDER 3",3]],md:[["DIGITMATCH","MATCH"]]};
+const pair=()=>PAIRS[$("type").value]||PAIRS.rf;
+const nextStake=()=>Math.round(Number($("stake").value)*Math.pow(Number($("mg").value)||1,auto?step:0)*100)/100;
+function changeType(){
+  const t=$("type").value;
+  $("fall").hidden=pair().length<2;$("rise").textContent=pair()[0][1];if(pair()[1])$("fall").textContent=pair()[1][1];
+  $("digitBox").hidden=t!=="md";
+  if(t!=="rf")$("unit").value="t";$("unit").disabled=t!=="rf";
+  setDirection(pair()[0][0]);
+}
+function record(c,p){
+  trades++;if(p>0)wins++;pnl+=p;
+  $("sTrades").textContent=trades;$("sWins").textContent=wins;$("sLosses").textContent=trades-wins;
+  $("sPnl").textContent=(pnl>0?"+":"")+pnl.toFixed(2);$("sPnl").className=pnl>0?"win":pnl<0?"loss":"";
+  const pc=Math.round(100*wins/trades);$("rate").style.width=pc+"%";$("stats").textContent="Win rate "+pc+"%";
+  const row=document.createElement("tr");
+  [last.label,last.market,"stake "+last.stake.toFixed(2),(p>0?"+":"")+p.toFixed(2)].forEach(v=>{const td=document.createElement("td");td.textContent=v;row.appendChild(td)});
+  row.lastChild.className=p>0?"win":"loss";
+  $("history").prepend(row);
+}
+// Never risks past the loss limit
+function nextAuto(){
+  if(!auto)return;
+  if(total>=Number($("target").value))return stopAuto("Profit target reached.");
+  if(count>=Number($("max").value))return stopAuto(count+" trades done.");
+  if(total-nextStake()<-Number($("limit").value)-0.001)return stopAuto("Loss limit reached.");
+  if($("rotate").value==="all"&&count>0){const m=$("symbol");m.selectedIndex=(m.selectedIndex+1)%m.options.length;watchPrice()}
+  buy();
+  if(!busy)stopAuto();
+}
+function toggleAuto(){
+  if(auto)return stopAuto("Stopped.");
+  if(!(Number($("limit").value)>=Number($("stake").value)))return note("Loss limit must be at least your stake");
+  if(!(Number($("target").value)>0&&Number($("max").value)>=1))return note("Enter a profit target and maximum trades");
+  auto=true;step=0;total=0;count=0;$("auto").textContent="■ STOP BOT";$("auto").className="stop";refreshBuy();nextAuto();
+}
+
+// Login
+const hex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),b=>b.toString(16).padStart(2,"0")).join("");
+async function connect(){
+  if(token){openSocket().catch(e=>status(e.message));return}
+  const verifier=hex(48), state=hex(24);
+  sessionStorage.setItem("deriv_pkce_verifier",verifier);sessionStorage.setItem("deriv_oauth_state",state);
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
+  const challenge=btoa(String.fromCharCode(...new Uint8Array(hash))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  location.href="https://auth.deriv.com/oauth2/auth?"+new URLSearchParams({response_type:"code",client_id:CLIENT_ID,redirect_uri:REDIRECT_URI,scope:"trade account_manage",state,code_challenge:challenge,code_challenge_method:"S256"});
+}
+async function handleLogin(){
+  const q=new URL(location.href).searchParams, code=q.get("code");
+  if(q.get("error")){status("Login failed: "+q.get("error"));history.replaceState({},"",REDIRECT_URI);return}
+  if(!code)return;
+  history.replaceState({},"",REDIRECT_URI);
+  const verifier=sessionStorage.getItem("deriv_pkce_verifier");
+  if(!verifier||q.get("state")!==sessionStorage.getItem("deriv_oauth_state"))throw Error("Security check failed. Connect again.");
+  status("Logging in…");
+  const r=await fetch("/.netlify/functions/exchange-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code,code_verifier:verifier,redirect_uri:REDIRECT_URI})});
+  const d=await r.json();
+  if(!d.access_token)throw Error(d.error_description||d.error||"Login failed");
+  token=d.access_token;
+  const a=await (await fetch(API,{headers:{Authorization:"Bearer "+token}})).json();
+  account=(a.data||a.accounts||[]).find(x=>String(x.account_type).toLowerCase()==="demo");
+  if(!account)throw Error(a.message||"No Demo account found");
+  $("balance").textContent=Number(account.balance).toFixed(2)+" "+(account.currency||"USD");
+  await openSocket();
+}
+
+// Connection
+async function openSocket(){
+  status("Connecting…");
+  const r=await fetch(API+"/"+encodeURIComponent(account.account_id)+"/otp",{method:"POST",headers:{Authorization:"Bearer "+token}});
+  const d=await r.json(), url=d.data?.url||d.url;
+  if(!url){token=null;throw Error("Session ended. Tap Connect again.")}
+  ws=new WebSocket(url);
+  ws.onopen=()=>{
+    status("Demo connected ✔");$("connect").hidden=true;
+    send({balance:1,subscribe:1});watchPrice();
+    if(contractId)send({proposal_open_contract:1,contract_id:contractId,subscribe:1});
+    pingTimer=setInterval(()=>ready()&&send({ping:1}),30000);
+    refreshBuy();
+  };
+  ws.onmessage=e=>onMessage(JSON.parse(e.data));
+  ws.onclose=()=>{
+    clearInterval(pingTimer);tickSub=null;
+    if(auto)stopAuto();
+    if(busy){busy=false;note("Connection lost. Check your Deriv statement before buying again.")}
+    status("Connection lost");$("connect").hidden=false;refreshBuy();
+  };
+}
+function watchPrice(){
+  if(!ready())return;
+  if(tickSub)send({forget:tickSub});
+  tickSub=null;$("price").textContent="—";
+  send({ticks:$("symbol").value,subscribe:1});
+}
+
+// Trading
+function buy(){
+  const stake=nextStake(), duration=Number($("duration").value), unit=$("unit").value;
+  if(!(stake>=0.35))return note("Minimum stake is 0.35 USD");
+  if(!Number.isInteger(duration)||duration<1||(unit==="t"&&duration>10))return note(unit==="t"?"Ticks must be 1 to 10":"Enter whole minutes, 1 or more");
+  const digit=Number($("digit").value), side=pair().find(x=>x[0]===direction)||pair()[0];
+  if($("type").value==="md"&&!(Number.isInteger(digit)&&digit>=0&&digit<=9))return note("Digit must be 0 to 9");
+  const barrier=direction==="DIGITMATCH"?digit:side[2];
+  last={label:side[1]+(direction==="DIGITMATCH"?" "+digit:""),market:$("symbol").value,stake};
+  busy=true;refreshBuy();
+  $("result").textContent="…";$("result").className="";note("Placing trade…");
+  // subscribe:1 keeps the quote valid for buying (fixes "Unknown contract proposal")
+  send({...(barrier===undefined?{}:{barrier:String(barrier)}),proposal:1,subscribe:1,amount:stake,basis:"stake",contract_type:direction,currency:account.currency||"USD",duration,duration_unit:unit,underlying_symbol:$("symbol").value});
+}
+let boughtQuote=null;
+function onMessage(d){
+  if(d.error){
+    if(["proposal","buy"].includes(d.msg_type)){busy=false;$("result").textContent="—";note(d.error.message);if(auto)stopAuto();refreshBuy()}
+    else if(d.msg_type!=="forget")status(d.error.message);
+    return;
+  }
+  if(d.msg_type==="tick"){
+    if(d.tick.symbol&&d.tick.symbol!==$("symbol").value)return;
+    tickSub=d.subscription?.id||tickSub;
+    $("price").textContent=Number(d.tick.quote).toFixed(d.tick.pip_size??2);
+  }
+  if(d.msg_type==="balance")$("balance").textContent=Number(d.balance.balance).toFixed(2)+" "+d.balance.currency;
+  // Quotes keep streaming; buy only the first one
+  if(d.msg_type==="proposal"&&busy&&!boughtQuote){
+    boughtQuote=d.subscription?.id||true;
+    send({buy:d.proposal.id,price:Number(d.proposal.ask_price)});
+  }
+  if(d.msg_type==="buy"){
+    if(typeof boughtQuote==="string")send({forget:boughtQuote});
+    boughtQuote=null;busy=false;contractId=d.buy.contract_id;
+    note("Trade open…");refreshBuy();
+    send({proposal_open_contract:1,contract_id:contractId,subscribe:1});
+  }
+  if(d.msg_type==="proposal_open_contract"){
+    const c=d.proposal_open_contract;
+    if(c.contract_id!=contractId)return;
+    const p=Number(c.profit||0);
+    $("result").textContent=(p>0?"+":"")+p.toFixed(2)+" USD";
+    $("result").className=p>0?"win":p<0?"loss":"";
+    if(c.is_sold){
+      contractId=null;
+      if(d.subscription)send({forget:d.subscription.id});
+      note(p>0?"WON":"LOST");
+      if(last)record(c,p);
+      if(auto){
+        step=p>0||step>=3||$("mg").value==="1"?0:step+1;
+        total+=p;count++;note((p>0?"WON":"LOST")+" · Auto total "+total.toFixed(2)+" USD · "+count+" trades");
+        if(pair().length>1)setDirection(pair()[direction===pair()[0][0]?1:0][0]);
+        setTimeout(nextAuto,1000);
+      }
+      refreshBuy();
+    }else note("Trade open…");
+  }
+}
+function setDirection(v){direction=v;const first=v===pair()[0][0];$("rise").className=first?"on":"";$("fall").className=first?"":"on"}
+$("rise").onclick=()=>setDirection(pair()[0][0]);
+$("fall").onclick=()=>setDirection(pair()[1][0]);
+const pick=(sel,b)=>document.querySelectorAll(sel).forEach(x=>x.className=x===b?"on":"");
+document.querySelectorAll("[data-type]").forEach(b=>b.onclick=()=>{pick("[data-type]",b);$("type").value=b.dataset.type;$("type").onchange()});
+document.querySelectorAll("[data-stake]").forEach(b=>b.onclick=()=>{if(auto)stopAuto("Risk level changed.");pick("[data-stake]",b);$("stake").value=b.dataset.stake});
+$("type").onchange=()=>{if(auto)stopAuto("Trade type changed.");changeType()};
+$("connect").onclick=connect;
+$("buy").onclick=()=>{boughtQuote=null;buy()};
+$("symbol").onchange=()=>{if(auto)stopAuto("Market changed.");watchPrice()};
+$("auto").onclick=toggleAuto;
+handleLogin().catch(e=>status(e.message));
+</script></body></html>
