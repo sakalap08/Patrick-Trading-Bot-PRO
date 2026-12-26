@@ -23,7 +23,7 @@ canvas{width:100%;height:240px;display:block;margin-top:8px}.line{display:flex;j
 </section>
 <section class="card">
 <div class="row" style="margin:0"><select id="symbol" disabled><option>Connect to load markets</option></select><select id="timeframe"><option value="60">1 minute candles</option><option value="300">5 minute candles</option></select></div>
-<div class="line" style="margin-top:8px"><b id="quote" style="font-size:22px">—</b><span class="note"><span style="color:#ffc233">EMA8</span> <span style="color:#38bdf8">EMA13</span> <span style="color:#e879f9">EMA21</span></span></div>
+<div class="line" style="margin-top:8px"><b id="quote" style="font-size:22px">—</b></div>
 <canvas id="chart"></canvas>
 </section>
 <section class="card">
@@ -35,7 +35,7 @@ canvas{width:100%;height:240px;display:block;margin-top:8px}.line{display:flex;j
 <div class="row"><button id="buyA" class="green" disabled>RISE</button><button id="buyB" class="red" disabled>FALL</button></div>
 </div>
 <div id="auto" hidden>
-<p class="note">Rise/Fall only. It trades when EMA 8 crosses EMA 13 in the direction of EMA 21, after the candle closes. Signals can be far apart. No strategy guarantees profit.</p>
+<p class="note">Rise/Fall only. After 3 green candles in a row it buys Rise. After 3 red candles it buys Fall. This is a fixed rule, not AI, and it cannot predict the market.</p>
 <button id="autoToggle" class="go" disabled>START AUTOMATIC TRADING</button>
 </div>
 <label style="margin-top:8px">Risk level</label>
@@ -73,12 +73,10 @@ function send(o){if(!ready())throw Error("Not connected");ws.send(JSON.stringify
 const code=m=>m.underlying_symbol||m.symbol, label=m=>m.underlying_symbol_name||m.display_name||code(m);
 function subscribe(){if(!ready()||$("symbol").disabled)return;candles=[];$("quote").textContent="—";draw();send({forget_all:["ticks","candles"]});const s=$("symbol").value;send({ticks:s,subscribe:1});send({ticks_history:s,adjust_start_time:1,count:80,end:"latest",granularity:Number($("timeframe").value),style:"candles",subscribe:1})}
 function num(c){return {t:Number(c.open_time??c.epoch),o:+c.open,h:+c.high,l:+c.low,c:+c.close}}
-function emaSeries(v,p){const out=[];let e=null;for(let i=0;i<v.length;i++){if(i===p-1)e=v.slice(0,p).reduce((a,b)=>a+b,0)/p;else if(i>=p)e+=(v[i]-e)*2/(p+1);out.push(e)}return out}
 function draw(){const cv=$("chart"),w=cv.clientWidth,h=cv.clientHeight,k=window.devicePixelRatio||1;cv.width=w*k;cv.height=h*k;const g=cv.getContext("2d");g.scale(k,k);if(!candles.length){g.fillStyle="#a9a5c0";g.fillText("Waiting for market data…",10,20);return}
-const closes=candles.map(c=>c.c),n=Math.min(50,candles.length),from=candles.length-n,view=candles.slice(from),lo=Math.min(...view.map(c=>c.l)),hi=Math.max(...view.map(c=>c.h)),y=v=>8+(hi-v)/((hi-lo)||1)*(h-16),step=w/n;
-view.forEach((c,i)=>{const x=i*step+step/2;g.strokeStyle=g.fillStyle=c.c>=c.o?"#22c58b":"#f0476a";g.beginPath();g.moveTo(x,y(c.h));g.lineTo(x,y(c.l));g.stroke();g.fillRect(x-step*.32,y(Math.max(c.o,c.c)),step*.64,Math.max(1,Math.abs(y(c.o)-y(c.c))))});
-[[8,"#ffc233"],[13,"#38bdf8"],[21,"#e879f9"]].forEach(([p,col])=>{g.strokeStyle=col;g.beginPath();let started=false;emaSeries(closes,p).slice(from).forEach((v,i)=>{if(v===null)return;const x=i*step+step/2;started?g.lineTo(x,y(v)):g.moveTo(x,y(v));started=true});g.stroke()})}
-function signal(closes){if(closes.length<22)return null;const [a,b,c]=[8,13,21].map(p=>emaSeries(closes,p)),i=closes.length-1;if(a[i-1]<=b[i-1]&&a[i]>b[i]&&b[i]>c[i])return "CALL";if(a[i-1]>=b[i-1]&&a[i]<b[i]&&b[i]<c[i])return "PUT";return null}
+const n=Math.min(50,candles.length),from=candles.length-n,view=candles.slice(from),lo=Math.min(...view.map(c=>c.l)),hi=Math.max(...view.map(c=>c.h)),y=v=>8+(hi-v)/((hi-lo)||1)*(h-16),step=w/n;
+view.forEach((c,i)=>{const x=i*step+step/2;g.strokeStyle=g.fillStyle=c.c>=c.o?"#22c58b":"#f0476a";g.beginPath();g.moveTo(x,y(c.h));g.lineTo(x,y(c.l));g.stroke();g.fillRect(x-step*.32,y(Math.max(c.o,c.c)),step*.64,Math.max(1,Math.abs(y(c.o)-y(c.c))))});}
+function signal(list){const last=list.slice(-3);if(last.length<3)return null;if(last.every(c=>c.c>c.o))return "CALL";if(last.every(c=>c.c<c.o))return "PUT";return null}
 function checkLimits(stake){const d=day(),target=+$("target").value,max=+$("maxLoss").value,streak=+$("maxStreak").value;if(!(target>0&&max>0&&streak>=1))throw Error("Enter a profit target, maximum loss and losses in a row.");if(d.pnl>=target)throw Error("Profit target reached for today.");if(d.losses>=streak)throw Error("Stopped after "+d.losses+" losses in a row.");if(stake>max+d.pnl+1e-9)throw Error("This stake could pass your maximum loss.")}
 function trade(type){try{if(openId||pending)throw Error("Wait for the current trade to finish.");const stake=+$("stake").value,duration=+$("duration").value;if(!(stake>0))throw Error("Enter a stake.");if(!Number.isInteger(duration)||duration<1||duration>10)throw Error("Duration must be 1 to 10 ticks.");checkLimits(stake);const p={proposal:1,amount:stake,basis:"stake",contract_type:type,currency:selectedAccount.currency||"USD",duration,duration_unit:"t",underlying_symbol:$("symbol").value};if(/OVER|UNDER|MATCH|DIFF/.test(type)){const b=+$("barrier").value;if(!Number.isInteger(b)||b<0||b>9)throw Error("Digit must be 0 to 9.");p.barrier=String(b)}pending={id:send(p),stake};say("Placing trade…")}catch(e){say(e.message);if(autoOn&&!openId&&!pending)stopAuto()}buttons()}
 function onMessage(d){
@@ -88,7 +86,7 @@ if(d.msg_type==="active_symbols"){const s=$("symbol");s.innerHTML="";d.active_sy
 if(d.msg_type==="balance"){$("balance").textContent=Number(d.balance.balance).toFixed(2);$("currency").textContent=d.balance.currency||""}
 if(d.msg_type==="tick"&&d.tick.symbol===$("symbol").value)$("quote").textContent=Number(d.tick.quote).toFixed(d.tick.pip_size??2);
 if(d.msg_type==="candles"&&e.ticks_history===$("symbol").value&&e.granularity===+$("timeframe").value){candles=d.candles.map(num);draw()}
-if(d.msg_type==="ohlc"&&(d.ohlc.symbol||e.ticks_history)===$("symbol").value&&+d.ohlc.granularity===+$("timeframe").value&&candles.length){const c=num(d.ohlc),last=candles[candles.length-1];if(c.t===last.t)candles[candles.length-1]=c;else if(c.t>last.t){const dir=signal(candles.map(x=>x.c));candles.push(c);if(candles.length>150)candles.shift();if(autoOn&&dir&&!openId&&!pending)trade(dir)}draw()}
+if(d.msg_type==="ohlc"&&(d.ohlc.symbol||e.ticks_history)===$("symbol").value&&+d.ohlc.granularity===+$("timeframe").value&&candles.length){const c=num(d.ohlc),last=candles[candles.length-1];if(c.t===last.t)candles[candles.length-1]=c;else if(c.t>last.t){const dir=signal(candles);candles.push(c);if(candles.length>150)candles.shift();if(autoOn&&dir&&!openId&&!pending)trade(dir)}draw()}
 if(d.msg_type==="proposal"&&pending&&d.req_id===pending.id){send({buy:d.proposal.id,price:Number(d.proposal.ask_price)})}
 if(d.msg_type==="buy"){pending=null;openId=d.buy.contract_id;say("Trade open. Possible payout: "+d.buy.payout);send({proposal_open_contract:1,contract_id:openId,subscribe:1});buttons()}
 if(d.msg_type==="proposal_open_contract"){const c=d.proposal_open_contract;if(c.contract_id!==openId)return;const p=Number(c.profit||0);$("profit").textContent=p.toFixed(2);if(c.is_sold){const s=day();s.pnl=Number((s.pnl+p).toFixed(2));s.losses=p<0?s.losses+1:0;localStorage.setItem(dayKey(),JSON.stringify(s));openId=null;showDay();say((p>=0?"Won ":"Lost ")+Math.abs(p).toFixed(2));if(autoOn){try{checkLimits(+$("stake").value)}catch(err){stopAuto();say(err.message)}}buttons()}}
