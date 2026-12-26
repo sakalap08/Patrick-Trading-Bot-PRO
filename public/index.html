@@ -25,6 +25,11 @@ canvas{width:100%;height:240px;display:block;margin-top:8px}.line{display:flex;j
 <div class="row" style="margin:0"><select id="symbol" disabled><option>Connect to load markets</option></select><select id="timeframe"><option value="60">1 minute candles</option><option value="300">5 minute candles</option></select></div>
 <div class="line" style="margin-top:8px"><b id="quote" style="font-size:22px">—</b></div>
 <canvas id="chart"></canvas>
+<div id="key" class="note" hidden>Yellow, blue, pink: (a) EMAs. White: MA for (b), (c), (f). Orange, lime: (e). Grey: (d) Donchian.</div>
+<canvas id="panel_b" style="height:120px;border-top:1px solid #2b2840" hidden></canvas><div id="legend_b" class="note" hidden></div>
+<canvas id="panel_c" style="height:120px;border-top:1px solid #2b2840" hidden></canvas><div id="legend_c" class="note" hidden></div>
+<canvas id="panel_f" style="height:120px;border-top:1px solid #2b2840" hidden></canvas><div id="legend_f" class="note" hidden></div>
+
 </section>
 <section class="card">
 <div class="row" style="margin:0"><button id="tabManual" class="on">Manual</button><button id="tabAuto">Automatic</button></div>
@@ -35,7 +40,8 @@ canvas{width:100%;height:240px;display:block;margin-top:8px}.line{display:flex;j
 <div class="row"><button id="buyA" class="green" disabled>RISE</button><button id="buyB" class="red" disabled>FALL</button></div>
 </div>
 <div id="auto" hidden>
-<p class="note">Rise/Fall only. After 3 green candles in a row it buys Rise. After 3 red candles it buys Fall. This is a fixed rule, not AI, and it cannot predict the market.</p>
+<label style="margin-top:8px">Strategy<select id="strategy"><option value="all">All rules (a) to (f)</option><option value="c3">3 candles (Rise / Fall)</option><option value="ma">3 EMAs 10, 20, 100 (Even / Odd)</option><option value="b">(b) Stochastic Momentum (Even / Odd)</option><option value="c">(c) MACD + common digit (Over / Under)</option><option value="d">(d) Donchian Channel (Over / Under)</option><option value="e">(e) Smoothed MA cross (Under 6)</option><option value="f">(f) MA + ADX, 1 minute (Over)</option></select></label>
+<p class="note" id="rule"></p>
 <button id="autoToggle" class="go" disabled>START AUTOMATIC TRADING</button>
 </div>
 <label style="margin-top:8px">Risk level</label>
@@ -45,18 +51,22 @@ canvas{width:100%;height:240px;display:block;margin-top:8px}.line{display:flex;j
 </section>
 <section class="card">
 <div class="line"><span>Open trade P/L: <b id="profit">—</b></span><span>Today: <b id="pnl">0.00</b></span></div>
+<div class="line" style="margin-top:10px"><b id="summary">No trades yet</b></div><div id="history" class="note"></div><button id="clear" style="margin-top:6px">Clear history</button>
 <div class="row"><button id="sell" disabled>Sell open trade</button><button id="stop" class="red">STOP AUTO</button></div>
 </section>
 <script>
 const CLIENT_ID="35jCtEuMpk2A6zSfuny8l", REDIRECT_URI=location.origin, $=id=>document.getElementById(id);
 let accessToken=null,selectedAccount=null,accountList=[],requestedMode="demo",ws=null,req=10;
-let candles=[],openId=null,pending=null,autoOn=false,group="RF";
+let last=null,candles=[],openId=null,pending=null,autoOn=false,group="RF";
 const PAIRS={RF:[["CALL","RISE"],["PUT","FALL"]],EO:[["DIGITEVEN","EVEN"],["DIGITODD","ODD"]],OU:[["DIGITOVER","OVER"],["DIGITUNDER","UNDER"]],MD:[["DIGITMATCH","MATCH"],["DIGITDIFF","DIFFER"]]};
 function setStatus(s){$("status").textContent=s}
 function say(s){$("tradeStatus").textContent=s}
 function dayKey(){return "patrick_day_"+requestedMode+"_"+new Date().toISOString().slice(0,10)}
 function day(){try{return JSON.parse(localStorage.getItem(dayKey()))||{pnl:0,losses:0}}catch(e){return {pnl:0,losses:0}}}
-function showDay(){$("pnl").textContent=day().pnl.toFixed(2)}
+function histKey(){return "patrick_history_"+requestedMode}
+function history_(){try{return JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){return []}}
+const NAMES={CALL:"Rise",PUT:"Fall",DIGITEVEN:"Even",DIGITODD:"Odd",DIGITOVER:"Over",DIGITUNDER:"Under",DIGITMATCH:"Match",DIGITDIFF:"Differ"};
+function showDay(){$("pnl").textContent=day().pnl.toFixed(2);const list=history_(),wins=list.filter(t=>t.p>0).length,total=list.reduce((a,t)=>a+t.p,0);$("summary").textContent=list.length?"Trades: "+list.length+" · "+Math.round(wins/list.length*100)+"% won · total "+total.toFixed(2):"No trades yet";$("history").innerHTML="";list.slice(-10).reverse().forEach(t=>{const r=document.createElement("div");r.textContent=t.time+" · "+t.how+" · "+(NAMES[t.type]||t.type)+(t.digit!=null?" "+t.digit:"")+" · "+(t.p>0?"+":"")+t.p.toFixed(2);$("history").append(r)})}
 function ready(){return ws&&ws.readyState===1}
 function buttons(){const free=ready()&&!openId&&!pending;$("buyA").disabled=$("buyB").disabled=!free||autoOn;$("autoToggle").disabled=!ready();$("sell").disabled=!ready()||!openId}
 function b64url(bytes){return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/ ,"")}
@@ -71,25 +81,65 @@ sock.onmessage=e=>{if(ws===sock)onMessage(JSON.parse(e.data))};
 sock.onclose=()=>{if(ws!==sock)return;stopAuto();pending=null;openId=null;setStatus("Connection closed. Connect again. Check any open trade on Deriv.");buttons()}}
 function send(o){if(!ready())throw Error("Not connected");ws.send(JSON.stringify({...o,req_id:++req}));return req}
 const code=m=>m.underlying_symbol||m.symbol, label=m=>m.underlying_symbol_name||m.display_name||code(m);
-function subscribe(){if(!ready()||$("symbol").disabled)return;candles=[];$("quote").textContent="—";draw();send({forget_all:["ticks","candles"]});const s=$("symbol").value;send({ticks:s,subscribe:1});send({ticks_history:s,adjust_start_time:1,count:80,end:"latest",granularity:Number($("timeframe").value),style:"candles",subscribe:1})}
+function subscribe(){if(!ready()||$("symbol").disabled)return;candles=[];$("quote").textContent="—";draw();send({forget_all:["ticks","candles"]});const s=$("symbol").value;digits=[];send({ticks_history:s,count:1000,end:"latest",style:"ticks"});send({ticks:s,subscribe:1});send({ticks_history:s,adjust_start_time:1,count:300,end:"latest",granularity:Number($("timeframe").value),style:"candles",subscribe:1})}
 function num(c){return {t:Number(c.open_time??c.epoch),o:+c.open,h:+c.high,l:+c.low,c:+c.close}}
-function draw(){const cv=$("chart"),w=cv.clientWidth,h=cv.clientHeight,k=window.devicePixelRatio||1;cv.width=w*k;cv.height=h*k;const g=cv.getContext("2d");g.scale(k,k);if(!candles.length){g.fillStyle="#a9a5c0";g.fillText("Waiting for market data…",10,20);return}
+function ema(v,p){const out=[];let e=null;for(let i=0;i<v.length;i++){if(i===p-1)e=v.slice(0,p).reduce((a,b)=>a+b,0)/p;else if(i>=p)e+=(v[i]-e)*2/(p+1);out.push(e)}return out}
+function draw(){panel();const cv=$("chart"),w=cv.clientWidth,h=cv.clientHeight,k=window.devicePixelRatio||1;cv.width=w*k;cv.height=h*k;const g=cv.getContext("2d");g.scale(k,k);if(!candles.length){g.fillStyle="#a9a5c0";g.fillText("Waiting for market data…",10,20);return}
 const n=Math.min(50,candles.length),from=candles.length-n,view=candles.slice(from),lo=Math.min(...view.map(c=>c.l)),hi=Math.max(...view.map(c=>c.h)),y=v=>8+(hi-v)/((hi-lo)||1)*(h-16),step=w/n;
-view.forEach((c,i)=>{const x=i*step+step/2;g.strokeStyle=g.fillStyle=c.c>=c.o?"#22c58b":"#f0476a";g.beginPath();g.moveTo(x,y(c.h));g.lineTo(x,y(c.l));g.stroke();g.fillRect(x-step*.32,y(Math.max(c.o,c.c)),step*.64,Math.max(1,Math.abs(y(c.o)-y(c.c))))});}
-function signal(list){const last=list.slice(-3);if(last.length<3)return null;if(last.every(c=>c.c>c.o))return "CALL";if(last.every(c=>c.c<c.o))return "PUT";return null}
+view.forEach((c,i)=>{const x=i*step+step/2;g.strokeStyle=g.fillStyle=c.c>=c.o?"#22c58b":"#f0476a";g.beginPath();g.moveTo(x,y(c.h));g.lineTo(x,y(c.l));g.stroke();g.fillRect(x-step*.32,y(Math.max(c.o,c.c)),step*.64,Math.max(1,Math.abs(y(c.o)-y(c.c))))});
+overlay(g,{from,n,step,w,h,y})}
+function overlay(g,v){const s=$("strategy").value,closes=candles.map(c=>c.c),{from,step,w,h,y}=v;
+const line=(vals,col,map)=>{g.strokeStyle=col;g.beginPath();let on=false;vals.forEach((val,i)=>{if(val==null||!isFinite(val))return;const x=i*step+step/2;on?g.lineTo(x,map(val)):g.moveTo(x,map(val));on=true});g.stroke()};
+const view=a=>a.slice(from),sma=closes.map((_,i)=>i<19?null:avg(closes.slice(i-19,i+1)));
+const is=(...k)=>s==="all"||k.includes(s);
+if(is("ma"))[[10,"#ffc233"],[20,"#38bdf8"],[100,"#e879f9"]].forEach(([p,col])=>line(view(ema(closes,p)),col,y));
+if(is("b","c","f"))line(view(sma),"#ffffff",y);
+if(is("e")){line(view(smooth(closes,5)),"#fb923c",y);line(view(smooth(closes,13)),"#a3e635",y)}
+if(is("d")){const band=candles.map((_,i)=>{if(i<20)return null;const a=candles.slice(i-20,i),hi=Math.max(...a.map(c=>c.h)),lo=Math.min(...a.map(c=>c.l));return [hi,(hi+lo)/2,lo]});["#94a3b8","#64748b","#94a3b8"].forEach((col,k)=>line(view(band).map(b=>b&&b[k]),col,y))}}
+function panel(){const pick=$("strategy").value;$("key").hidden=pick!=="all";["b","c","f"].forEach(k=>onePanel(k,pick===k||pick==="all"))}
+function onePanel(s,show){const cv=$("panel_"+s),legend=$("legend_"+s);cv.hidden=legend.hidden=!show;if(!show||candles.length<60)return;
+const w=cv.clientWidth,h=cv.clientHeight,k=window.devicePixelRatio||1;cv.width=w*k;cv.height=h*k;const g=cv.getContext("2d");g.scale(k,k);
+const n=Math.min(50,candles.length),from=candles.length-n,step=w/n,closes=candles.map(c=>c.c);let series,names;
+if(s==="b"){const r=[...Array(n)].map((_,i)=>smi(candles.slice(0,from+i+1)));series=[[r.map(x=>x[0]),"#ffffff"],[r.map(x=>x[1]),"#f0476a"]];names="Stochastic Momentum: white = black line, red = red line. Shade beyond ±40"}
+if(s==="c"){const a=ema(closes,12),b=ema(closes,26),m=a.map((x,i)=>x==null||b[i]==null?null:x-b[i]),start=m.findIndex(x=>x!=null),sig=m.slice(0,start).concat(ema(m.slice(start),9));series=[[m.slice(from),"#ffffff"],[sig.slice(from),"#f0476a"]];names="MACD: white = MACD line, red = signal line. Now "+m.at(-1).toFixed(1)}
+if(s==="f"){const r=[...Array(n)].map((_,i)=>adx(candles.slice(0,from+i+1)));series=[[r.map(x=>x.adx),"#ffffff"],[r.map(x=>x.minus),"#f0476a"],[r.map(x=>x.plus),"#22c58b"]];names="ADX: white = strength, red = bear, green = bull. Dashed = 25"}
+const all=series.flatMap(x=>x[0]).filter(x=>x!=null&&isFinite(x)).concat(s==="b"?[60,-60]:s==="f"?[0,25]:[0]),lo=Math.min(...all),hi=Math.max(...all),y=v=>4+(hi-v)/((hi-lo)||1)*(h-8);
+if(s==="b"){g.fillStyle="#a855f733";g.fillRect(0,0,w,y(40));g.fillRect(0,y(-40),w,h-y(-40))}
+g.strokeStyle="#55506f";g.setLineDash([4,4]);g.beginPath();const base=s==="f"?25:0;g.moveTo(0,y(base));g.lineTo(w,y(base));g.stroke();g.setLineDash([]);
+series.forEach(([vals,col])=>{g.strokeStyle=col;g.beginPath();let on=false;vals.forEach((v,i)=>{if(v==null)return;const x=i*step+step/2;on?g.lineTo(x,y(v)):g.moveTo(x,y(v));on=true});g.stroke()});legend.textContent=names}
+let digits=[],tradedCandle=0;
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+function smooth(v,p){let e=v[0];return v.map(x=>e+=(x-e)/p)}
+function run(v,p){let e=v[0];return v.map(x=>e+=(x-e)*2/(p+1))}
+function smi(list){const m=[],r=[];for(let i=9;i<list.length;i++){const w=list.slice(i-9,i+1),hi=Math.max(...w.map(c=>c.h)),lo=Math.min(...w.map(c=>c.l));m.push(list[i].c-(hi+lo)/2);r.push(hi-lo)}const a=run(run(m,3),3),b=run(run(r,3),3),line=a.map((x,i)=>b[i]?200*x/b[i]:0);return [line.at(-1),run(line,3).at(-1)]}
+function adx(list){const tr=[],up=[],dn=[];for(let i=1;i<list.length;i++){const c=list[i],p=list[i-1],u=c.h-p.h,d=p.l-c.l;tr.push(Math.max(c.h-c.l,Math.abs(c.h-p.c),Math.abs(c.l-p.c)));up.push(u>d&&u>0?u:0);dn.push(d>u&&d>0?d:0)}const t=smooth(tr,14),pl=smooth(up,14).map((x,i)=>100*x/(t[i]||1)),mi=smooth(dn,14).map((x,i)=>100*x/(t[i]||1)),dx=pl.map((x,i)=>100*Math.abs(x-mi[i])/((x+mi[i])||1));return {adx:smooth(dx,14).at(-1),plus:pl.at(-1),minus:mi.at(-1)}}
+function commonDigit(){const n=Array(10).fill(0);digits.forEach(d=>n[d]++);return n.indexOf(Math.max(...n))}
+function extra(list,s){if(list.length<100)return null;const c=list.at(-1),closes=list.map(x=>x.c),sma=k=>avg(closes.slice(-20-k,closes.length-k)),green=c.c>c.o,red=c.c<c.o,clamp=x=>Math.min(6,Math.max(3,x));
+if(s==="b"){const [black,signalLine]=smi(list);if(Math.abs(black)<40)return null;if(green&&c.c>sma(0)&&black>signalLine)return "DIGITODD";if(red&&c.c<sma(0)&&signalLine>black)return "DIGITEVEN"}
+if(s==="c"){if(digits.length<100)return null;const macd=ema(closes,12).at(-1)-ema(closes,26).at(-1),d=commonDigit();if(macd>=1&&macd<40&&c.c>sma(0)&&sma(0)>sma(5))return ["DIGITOVER",clamp(d-1)];if(macd<=-1&&macd>-40&&c.c<sma(0)&&sma(0)<sma(5))return ["DIGITUNDER",clamp(d+1)]}
+if(s==="d"){const w=list.slice(-21,-1),hi=Math.max(...w.map(x=>x.h)),lo=Math.min(...w.map(x=>x.l)),mid=(hi+lo)/2,doji=Math.abs(c.c-c.o)<=(c.h-c.l)*.1;if((red&&c.l<=lo)||doji)return ["DIGITUNDER",6];if(green&&list.slice(-3).every((x,i,a)=>x.c>mid&&(!i||x.c>a[i-1].c)))return ["DIGITOVER",4]}
+if(s==="e"){const a=smooth(closes,5),b=smooth(closes,13),now=a.at(-1)-b.at(-1),before=a.at(-2)-b.at(-2);if((before<=0&&now>0)||(before>=0&&now<0))return ["DIGITUNDER",6]}
+if(s==="f"){const x=adx(list),upTrend=x.plus>=25&&x.plus>x.minus&&x.minus>x.adx,downTrend=x.minus>=25&&x.minus>x.plus&&x.plus>x.adx;if(!upTrend&&!downTrend)return null;const m=sma(0),rejected=upTrend?c.l<=m&&c.c>m&&green:c.h>=m&&c.c<m&&red;if(rejected)return ["DIGITOVER",6];if(Math.abs(c.c-c.o)>1.5*avg(list.slice(-21,-1).map(v=>Math.abs(v.c-v.o))))return ["DIGITOVER",4]}
+return null}
+let fired="";
+function signal(list){const pick=$("strategy").value;if(pick==="all"){for(const k of ["ma","b","c","d","e","f"]){const r=rule(list,k);if(r){fired=k;return r}}return null}fired=pick;return rule(list,pick)}
+function rule(list,s){if(s!=="ma"&&s!=="c3")return extra(list,s);if(s==="ma"){if(list.length<100)return null;const c=list[list.length-1],closes=list.map(x=>x.c),m=[10,20,100].map(p=>ema(closes,p)[closes.length-1]);if(c.c<c.o&&m.every(v=>v>c.h))return "DIGITEVEN";if(c.c>c.o&&m.every(v=>v<c.l))return "DIGITODD";return null}const last=list.slice(-3);if(last.length<3)return null;if(last.every(c=>c.c>c.o))return "CALL";if(last.every(c=>c.c<c.o))return "PUT";return null}
 function checkLimits(stake){const d=day(),target=+$("target").value,max=+$("maxLoss").value,streak=+$("maxStreak").value;if(!(target>0&&max>0&&streak>=1))throw Error("Enter a profit target, maximum loss and losses in a row.");if(d.pnl>=target)throw Error("Profit target reached for today.");if(d.losses>=streak)throw Error("Stopped after "+d.losses+" losses in a row.");if(stake>max+d.pnl+1e-9)throw Error("This stake could pass your maximum loss.")}
-function trade(type){try{if(openId||pending)throw Error("Wait for the current trade to finish.");const stake=+$("stake").value,duration=+$("duration").value;if(!(stake>0))throw Error("Enter a stake.");if(!Number.isInteger(duration)||duration<1||duration>10)throw Error("Duration must be 1 to 10 ticks.");checkLimits(stake);const p={proposal:1,amount:stake,basis:"stake",contract_type:type,currency:selectedAccount.currency||"USD",duration,duration_unit:"t",underlying_symbol:$("symbol").value};if(/OVER|UNDER|MATCH|DIFF/.test(type)){const b=+$("barrier").value;if(!Number.isInteger(b)||b<0||b>9)throw Error("Digit must be 0 to 9.");p.barrier=String(b)}pending={id:send(p),stake};say("Placing trade…")}catch(e){say(e.message);if(autoOn&&!openId&&!pending)stopAuto()}buttons()}
+function trade(type,digit){try{if(openId||pending)throw Error("Wait for the current trade to finish.");const stake=+$("stake").value,duration=+$("duration").value;if(!(stake>0))throw Error("Enter a stake.");if(!Number.isInteger(duration)||duration<1||duration>10)throw Error("Duration must be 1 to 10 ticks.");checkLimits(stake);const p={proposal:1,amount:stake,basis:"stake",contract_type:type,currency:selectedAccount.currency||"USD",duration,duration_unit:"t",underlying_symbol:$("symbol").value};if(/OVER|UNDER|MATCH|DIFF/.test(type)){const b=digit??+$("barrier").value;if(!Number.isInteger(b)||b<0||b>9)throw Error("Digit must be 0 to 9.");p.barrier=String(b)}pending={id:send(p),stake};last={type,digit:p.barrier,how:autoOn?({c3:"3 candles",ma:"(a)"}[fired]||"("+fired+")"):"Manual"};say("Placing trade…")}catch(e){say(e.message);if(autoOn&&!openId&&!pending)stopAuto()}buttons()}
 function onMessage(d){
 if(d.error){const m=d.error.message||"Deriv error";if(d.msg_type==="proposal"||d.msg_type==="buy"){pending=null;stopAuto()}say(m);buttons();return}
 const e=d.echo_req||{};
 if(d.msg_type==="active_symbols"){const s=$("symbol");s.innerHTML="";d.active_symbols.filter(m=>m.exchange_is_open!==0&&code(m)).forEach(m=>s.add(new Option(label(m),code(m))));if([...s.options].some(o=>o.value==="R_75"))s.value="R_75";s.disabled=false;subscribe()}
 if(d.msg_type==="balance"){$("balance").textContent=Number(d.balance.balance).toFixed(2);$("currency").textContent=d.balance.currency||""}
+if(d.msg_type==="history"&&e.ticks_history===$("symbol").value)digits=d.history.prices.map(v=>+Number(v).toFixed(d.pip_size??2).slice(-1));
+if(d.msg_type==="tick"&&d.tick.symbol===$("symbol").value){digits.push(+Number(d.tick.quote).toFixed(d.tick.pip_size??2).slice(-1));if(digits.length>1000)digits.shift()}
 if(d.msg_type==="tick"&&d.tick.symbol===$("symbol").value)$("quote").textContent=Number(d.tick.quote).toFixed(d.tick.pip_size??2);
 if(d.msg_type==="candles"&&e.ticks_history===$("symbol").value&&e.granularity===+$("timeframe").value){candles=d.candles.map(num);draw()}
-if(d.msg_type==="ohlc"&&(d.ohlc.symbol||e.ticks_history)===$("symbol").value&&+d.ohlc.granularity===+$("timeframe").value&&candles.length){const c=num(d.ohlc),last=candles[candles.length-1];if(c.t===last.t)candles[candles.length-1]=c;else if(c.t>last.t){const dir=signal(candles);candles.push(c);if(candles.length>150)candles.shift();if(autoOn&&dir&&!openId&&!pending)trade(dir)}draw()}
+if(d.msg_type==="ohlc"&&(d.ohlc.symbol||e.ticks_history)===$("symbol").value&&+d.ohlc.granularity===+$("timeframe").value&&candles.length){const c=num(d.ohlc),last=candles[candles.length-1];if(c.t===last.t)candles[candles.length-1]=c;else if(c.t>last.t){candles.push(c);if(candles.length>400)candles.shift();}
+const age=Number(d.ohlc.epoch)-c.t,gran=+$("timeframe").value;if(autoOn&&!openId&&!pending&&c.t===candles[candles.length-1].t&&age>=gran-10&&tradedCandle!==c.t){const dir=signal(candles);if(dir){tradedCandle=c.t;Array.isArray(dir)?trade(...dir):trade(dir)}}draw()}
 if(d.msg_type==="proposal"&&pending&&d.req_id===pending.id){send({buy:d.proposal.id,price:Number(d.proposal.ask_price)})}
 if(d.msg_type==="buy"){pending=null;openId=d.buy.contract_id;say("Trade open. Possible payout: "+d.buy.payout);send({proposal_open_contract:1,contract_id:openId,subscribe:1});buttons()}
-if(d.msg_type==="proposal_open_contract"){const c=d.proposal_open_contract;if(c.contract_id!==openId)return;const p=Number(c.profit||0);$("profit").textContent=p.toFixed(2);if(c.is_sold){const s=day();s.pnl=Number((s.pnl+p).toFixed(2));s.losses=p<0?s.losses+1:0;localStorage.setItem(dayKey(),JSON.stringify(s));openId=null;showDay();say((p>=0?"Won ":"Lost ")+Math.abs(p).toFixed(2));if(autoOn){try{checkLimits(+$("stake").value)}catch(err){stopAuto();say(err.message)}}buttons()}}
+if(d.msg_type==="proposal_open_contract"){const c=d.proposal_open_contract;if(c.contract_id!==openId)return;const p=Number(c.profit||0);$("profit").textContent=p.toFixed(2);if(c.is_sold){const s=day();s.pnl=Number((s.pnl+p).toFixed(2));s.losses=p<0?s.losses+1:0;localStorage.setItem(dayKey(),JSON.stringify(s));const list=history_();list.push({...last,p,time:new Date().toLocaleTimeString()});localStorage.setItem(histKey(),JSON.stringify(list.slice(-500)));openId=null;showDay();say((p>=0?"Won ":"Lost ")+Math.abs(p).toFixed(2));if(autoOn){try{checkLimits(+$("stake").value)}catch(err){stopAuto();say(err.message)}}buttons()}}
 if(d.msg_type==="sell")say("Sold for "+d.sell.sold_for)}
 function stopAuto(){autoOn=false;$("autoToggle").textContent="START AUTOMATIC TRADING";buttons()}
 function toggleAuto(){if(autoOn){stopAuto();say("Automatic trading stopped.");return}try{checkLimits(+$("stake").value)}catch(e){say(e.message);return}if(!confirm(requestedMode==="real"?"REAL MONEY: start automatic trading? You can lose money.":"Start automatic trading on Demo?"))return;autoOn=true;$("autoToggle").textContent="PAUSE AUTOMATIC TRADING";say("Automatic is ON. Waiting for a signal. Keep this page open.");buttons()}
@@ -99,12 +149,21 @@ function paintMode(){$("modeDemo").classList.toggle("on",requestedMode==="demo")
 function chooseMode(m){if(m==="real"&&!confirm("Real account uses actual money. Continue?"))return;if(accessToken)disconnect();requestedMode=m;paintMode()}
 function tab(isAuto){if(!isAuto)stopAuto();$("auto").hidden=!isAuto;$("manual").hidden=isAuto;$("tabAuto").classList.toggle("on",isAuto);$("tabManual").classList.toggle("on",!isAuto)}
 $("modeDemo").onclick=()=>chooseMode("demo");$("modeReal").onclick=()=>chooseMode("real");$("connect").onclick=connect;$("disconnect").onclick=disconnect;
-$("symbol").onchange=$("timeframe").onchange=()=>{stopAuto();subscribe()};
+$("symbol").onchange=$("timeframe").onchange=()=>{stopAuto();if(["f","all"].includes($("strategy").value))$("timeframe").value="60";subscribe()};
 $("tabManual").onclick=()=>tab(false);$("tabAuto").onclick=()=>tab(true);$("autoToggle").onclick=toggleAuto;$("stop").onclick=()=>{stopAuto();say("Automatic trading stopped.")};
 document.querySelectorAll("#types button").forEach(b=>b.onclick=()=>{group=b.dataset.t;document.querySelectorAll("#types button").forEach(x=>x.classList.toggle("on",x===b));$("digitBox").hidden=group==="RF"||group==="EO";$("buyA").textContent=PAIRS[group][0][1];$("buyB").textContent=PAIRS[group][1][1]});
 $("buyA").onclick=()=>manualBuy(0);$("buyB").onclick=()=>manualBuy(1);
 $("sell").onclick=()=>{if(openId&&confirm("Sell the open trade now?"))send({sell:openId,price:0})};
 const RISK={low:[0.35,2,2,3],medium:[1,5,5,4],high:[2,10,10,5]};
 document.querySelectorAll("#risk button").forEach(b=>b.onclick=()=>{stopAuto();const v=RISK[b.dataset.r];["stake","target","maxLoss","maxStreak"].forEach((id,i)=>$(id).value=v[i]);document.querySelectorAll("#risk button").forEach(x=>x.classList.toggle("on",x===b));say(b.textContent+" risk: stake "+v[0]+", target "+v[1]+", maximum loss "+v[2]+".")});
+const RULES={all:"Checks rules (a) to (f) together and trades the first that matches, one trade per candle. Uses 1 minute candles.",c3:"After 3 green candles in a row it buys Rise. After 3 red candles it buys Fall.",ma:"All 3 EMAs above a red candle: buys Even. All 3 below a green candle: buys Odd.",
+b:"My settings: SMI 10,3,3 beyond ±40 with a 20 MA. Green above MA and momentum above signal: Odd. Red below MA and momentum below signal: Even.",
+c:"My settings: MACD 12,26, 20 MA trend, most common digit of last 1000 ticks. Uptrend: Over. Downtrend: Under. Digit kept from 3 to 6.",
+d:"My settings: 20-candle channel. Red candle at support or a Doji: Under 6. Three rising closes above the middle: Over 4.",
+e:"My settings: smoothed MAs 5 and 13. When they cross: Under 6.",
+f:"My settings: ADX 14 and 20 MA, 1 minute. Strong trend either way: Over 6 on rejection from the MA, Over 4 on a big candle."};
+function showRule(){$("rule").textContent=RULES[$("strategy").value]+" Checked on the forming candle in its last 10 seconds. A fixed rule, not AI. It cannot predict the market."}
+$("strategy").onchange=()=>{stopAuto();showRule();if(["f","all"].includes($("strategy").value)&&$("timeframe").value!=="60"){$("timeframe").value="60";subscribe()}else draw()};showRule();
+$("clear").onclick=()=>{if(confirm("Clear this account type's trade history?")){localStorage.removeItem(histKey());showDay()}};
 onresize=draw;showDay();draw();handleCallback().then(paintMode).catch(e=>setStatus(e.message));
 </script></body></html>
